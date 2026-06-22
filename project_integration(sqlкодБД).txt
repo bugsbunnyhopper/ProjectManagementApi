@@ -1,0 +1,205 @@
+-- ============================================
+-- БАЗА ДАННЫХ: project_integration
+-- СИСТЕМА УПРАВЛЕНИЯ ПРОЕКТАМИ
+-- Стабильная версия (без мультитенантности)
+-- ============================================
+
+-- 1. СОЗДАНИЕ БАЗЫ ДАННЫХ (если не существует)
+-- CREATE DATABASE project_integration;
+
+-- ============================================
+-- 2. ТАБЛИЦА ПОЛЬЗОВАТЕЛЕЙ
+-- ============================================
+CREATE TABLE IF NOT EXISTS users (
+    id SERIAL PRIMARY KEY,
+    username VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    full_name VARCHAR(200) NOT NULL,
+    role VARCHAR(50) DEFAULT 'executor',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================
+-- 3. ТАБЛИЦА ЗАДАЧ
+-- ============================================
+CREATE TABLE IF NOT EXISTS tasks (
+    id SERIAL PRIMARY KEY,
+    title TEXT NOT NULL,
+    status VARCHAR(50) DEFAULT 'new',
+    assigned_to TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    is_archived BOOLEAN DEFAULT FALSE,
+    archived_at TIMESTAMP,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    deadline TIMESTAMP,
+    completed_at TIMESTAMP,
+    remaining_time INTEGER
+);
+
+-- ============================================
+-- 4. ТАБЛИЦА ФАЙЛОВ ОТЧЁТОВ
+-- ============================================
+CREATE TABLE IF NOT EXISTS task_files (
+    id SERIAL PRIMARY KEY,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    file_path TEXT NOT NULL,
+    file_name TEXT NOT NULL,
+    uploaded_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    uploaded_by INTEGER REFERENCES users(id)
+);
+
+-- ============================================
+-- 5. ТАБЛИЦА КОММЕНТАРИЕВ
+-- ============================================
+CREATE TABLE IF NOT EXISTS comments (
+    id SERIAL PRIMARY KEY,
+    task_id INTEGER REFERENCES tasks(id) ON DELETE CASCADE,
+    user_id INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    user_name VARCHAR(200),
+    message TEXT NOT NULL,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- ============================================
+-- 6. ТАБЛИЦА ПРИГЛАШЕНИЙ
+-- ============================================
+CREATE TABLE IF NOT EXISTS invitations (
+    id SERIAL PRIMARY KEY,
+    email VARCHAR(200) NOT NULL,
+    full_name VARCHAR(200) NOT NULL,
+    role VARCHAR(50) DEFAULT 'executor',
+    token VARCHAR(100) UNIQUE NOT NULL,
+    used BOOLEAN DEFAULT FALSE,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    expires_at TIMESTAMP DEFAULT (NOW() + INTERVAL '7 days')
+);
+
+-- ============================================
+-- 7. ТАБЛИЦА ЗАЯВОК ОТ МЕНЕДЖЕРОВ
+-- ============================================
+CREATE TABLE IF NOT EXISTS manager_requests (
+    id SERIAL PRIMARY KEY,
+    manager_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+    manager_name VARCHAR(200),
+    full_name VARCHAR(200) NOT NULL,
+    username VARCHAR(100) NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    status VARCHAR(50) DEFAULT 'pending',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    processed_at TIMESTAMP,
+    processed_by INTEGER REFERENCES users(id)
+);
+
+-- ============================================
+-- 8. ИНДЕКСЫ ДЛЯ БЫСТРОГО ПОИСКА
+-- ============================================
+CREATE INDEX IF NOT EXISTS idx_tasks_status ON tasks(status);
+CREATE INDEX IF NOT EXISTS idx_tasks_is_archived ON tasks(is_archived);
+CREATE INDEX IF NOT EXISTS idx_tasks_user_id ON tasks(user_id);
+CREATE INDEX IF NOT EXISTS idx_tasks_deadline ON tasks(deadline);
+CREATE INDEX IF NOT EXISTS idx_users_role ON users(role);
+CREATE INDEX IF NOT EXISTS idx_comments_task_id ON comments(task_id);
+CREATE INDEX IF NOT EXISTS idx_invitations_token ON invitations(token);
+CREATE INDEX IF NOT EXISTS idx_manager_requests_status ON manager_requests(status);
+
+-- ============================================
+-- 9. ПОЛЬЗОВАТЕЛИ ПО УМОЛЧАНИЮ
+-- ============================================
+
+INSERT INTO users (username, password, full_name, role) 
+VALUES 
+('admin', 'admin123', 'Главный администратор', 'admin'),
+('manager', 'manager123', 'Руководитель проектов', 'manager'),
+('ivanov', '123456', 'Иванов Иван Иванович', 'executor'),
+('petrov', '123456', 'Петров Петр Петрович', 'executor'),
+('sidorov', '123456', 'Сидоров Сидор Сидорович', 'executor')
+ON CONFLICT (username) DO NOTHING;
+
+-- ============================================
+-- 10. ТЕСТОВЫЕ ЗАДАЧИ
+-- ============================================
+
+INSERT INTO tasks (title, status, assigned_to, user_id, created_by, deadline)
+SELECT 
+    'Разработать REST API', 
+    'in_progress', 
+    'Иванов Иван Иванович',
+    (SELECT id FROM users WHERE username = 'ivanov'),
+    (SELECT id FROM users WHERE username = 'manager'),
+    NOW() + INTERVAL '3 days'
+WHERE EXISTS (SELECT 1 FROM users WHERE username = 'ivanov');
+
+INSERT INTO tasks (title, status, assigned_to, user_id, created_by, deadline)
+SELECT 
+    'Написать документацию к API', 
+    'new', 
+    'Петров Петр Петрович',
+    (SELECT id FROM users WHERE username = 'petrov'),
+    (SELECT id FROM users WHERE username = 'manager'),
+    NOW() + INTERVAL '5 days'
+WHERE EXISTS (SELECT 1 FROM users WHERE username = 'petrov');
+
+INSERT INTO tasks (title, status, assigned_to, user_id, created_by, completed_at, deadline)
+SELECT 
+    'Провести тестирование системы', 
+    'done', 
+    'Сидоров Сидор Сидорович',
+    (SELECT id FROM users WHERE username = 'sidorov'),
+    (SELECT id FROM users WHERE username = 'manager'),
+    NOW() - INTERVAL '1 day',
+    NOW() - INTERVAL '2 days'
+WHERE EXISTS (SELECT 1 FROM users WHERE username = 'sidorov');
+
+INSERT INTO tasks (title, status, assigned_to, user_id, created_by, deadline)
+SELECT 
+    'Срочно: Исправить критический баг', 
+    'in_progress', 
+    'Иванов Иван Иванович',
+    (SELECT id FROM users WHERE username = 'ivanov'),
+    (SELECT id FROM users WHERE username = 'manager'),
+    NOW() - INTERVAL '1 day'
+WHERE EXISTS (SELECT 1 FROM users WHERE username = 'ivanov');
+
+-- ============================================
+-- 11. ТЕСТОВЫЙ КОММЕНТАРИЙ
+-- ============================================
+INSERT INTO comments (task_id, user_id, user_name, message, created_at)
+SELECT 
+    (SELECT id FROM tasks WHERE title = 'Разработать REST API' LIMIT 1),
+    (SELECT id FROM users WHERE username = 'ivanov'),
+    'Иванов Иван Иванович',
+    'Начал работу над задачей',
+    NOW() - INTERVAL '2 days'
+WHERE EXISTS (SELECT 1 FROM tasks WHERE title = 'Разработать REST API');
+
+-- ============================================
+-- 12. ПРОВЕРОЧНЫЕ ЗАПРОСЫ (для себя)
+-- ============================================
+
+-- Посмотреть всех пользователей
+-- SELECT id, username, full_name, role, created_at FROM users;
+
+-- Посмотреть активные задачи
+-- SELECT id, title, status, assigned_to, deadline, created_at FROM tasks WHERE is_archived = false;
+
+-- Посмотреть архив
+-- SELECT id, title, assigned_to, archived_at, deadline, remaining_time FROM tasks WHERE is_archived = true;
+
+-- Посмотреть комментарии
+-- SELECT * FROM comments;
+
+-- Посмотреть приглашения
+-- SELECT * FROM invitations;
+
+-- Посмотреть заявки от менеджеров
+-- SELECT * FROM manager_requests;
+
+-- Статистика по задачам
+-- SELECT 
+--     COUNT(*) as total_tasks,
+--     SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) as new_tasks,
+--     SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) as in_progress,
+--     SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) as done_tasks,
+--     SUM(CASE WHEN status != 'done' AND deadline < NOW() THEN 1 ELSE 0 END) as expired_tasks
+-- FROM tasks WHERE is_archived = false;
